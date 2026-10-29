@@ -1,17 +1,45 @@
-# Agent Guidelines
+# readit
+
+Distraction-free article reader. A Hono worker (`worker/index.ts`) fetches a
+page, parses it with linkedom, and extracts the article with
+`@mozilla/readability`. A React + Vite frontend (`src/`) calls the worker's
+API. Both ship as one Cloudflare Worker with static assets.
 
 ## Commands
-- **Build:** `bun run build` (runs `tsc -b && vite build`)
-- **Lint:** `bun run lint` (ESLint) & `bunx biome check .` (Formatter/Linter)
-- **Test:** No test runner currently configured.
-- **Dev:** `bun run dev` (Vite + Cloudflare Pages)
+- Dev: `bun run dev` (Vite with `@cloudflare/vite-plugin`, runs the worker too).
+- Build: `bun run build` (`tsc -b`, then `vite build`).
+- Lint and format: `bunx biome check .`; fix with `bunx biome check --write .`.
+  `bun run lint` calls ESLint, which has no config here and does not work.
+- No tests yet.
 
-## Code Style
-- **Formatter:** Biome (Tabs, Double Quotes, Semicolons). Run `bunx biome check . --apply` to fix.
-- **Types:** Strict TypeScript. Use interfaces for data structures (e.g., `interface Article`).
-- **Imports:** Organized by Biome.
-- **Naming:** PascalCase for Components/Interfaces, camelCase for variables/functions.
-- **Error Handling:** Use `try/catch` blocks. Always check `if (e instanceof Error)` for type safety.
-- **Frontend:** React 19 + Vite. Functional components with Hooks.
-- **Backend:** Cloudflare Workers + Hono. Use `c.json()` for API responses.
-- **Env:** Environment variables defined in `worker/env.ts`.
+## Two build contexts
+- Frontend `src/` is typechecked by `tsconfig.app.json` (DOM types).
+- Worker `worker/` is typechecked by `tsconfig.worker.json`
+  (`@cloudflare/workers-types`). The worker has no browser DOM; linkedom's
+  `parseHTML` supplies the document Readability needs.
+- The client build lands in `dist/client`, which `wrangler.jsonc` serves
+  through the `ASSETS` binding.
+
+## Request routing in `worker/index.ts`
+Order matters; a new route must slot in before the catch-all.
+1. `GET /api/read?url=...` returns the Readability article as JSON.
+2. `GET /*` renders the article as HTML when the path looks like a URL
+   (`http...` or `name.tld...`), is not under `api/`, and has no static-file
+   extension.
+3. Everything else falls through to `c.env.ASSETS.fetch`, including unknown
+   `/api/*` paths.
+
+## Gotchas
+- `worker/env.ts` derives `Env` from the `website` export in `alchemy.run.ts`.
+  Keep that import `import type`: a value import would run the Alchemy deploy
+  script.
+- Deploy targets disagree: `bun run deploy` uses `wrangler deploy` with
+  `wrangler.jsonc`, while `alchemy.run.ts` defines a separate Alchemy
+  deployment. Both set `nodejs_compat`. Deploy only when asked.
+
+## Code style
+Biome: tabs, double quotes. Strict TypeScript. Narrow caught errors with
+`e instanceof Error`. Worker responses go through `c.json()` / `c.html()`.
+
+## Done means
+`bun run build` and `bunx biome check .` pass.
