@@ -1,6 +1,7 @@
-import type { website } from "../alchemy.run.ts";
+import type * as Cloudflare from "@alchemy.run/cloudflare";
+import type { Website } from "../alchemy.run.ts";
 
-export type CloudflareEnv = typeof website.Env;
+export type CloudflareEnv = Cloudflare.InferEnv<typeof Website>;
 
 declare global {
 	type Env = CloudflareEnv;

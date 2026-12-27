@@ -1,20 +1,20 @@
-/// <reference types="node" />
+import * as Cloudflare from "@alchemy.run/cloudflare";
+import * as Alchemy from "alchemy";
+import * as Effect from "effect/Effect";
 
-import alchemy from "alchemy";
-import { Vite } from "alchemy/cloudflare";
-
-const app = await alchemy("cloudflare-vite", {
-	phase: process.argv.includes("--destroy") ? "destroy" : "up",
-});
-
-export const website = await Vite("vite-website", {
+export const Website = Cloudflare.Website.StaticSite("Website", {
 	name: "readit",
 	command: "bun run build",
-	compatibilityFlags: ["nodejs_compat"],
+	outdir: "dist/client",
+	main: "./worker/index.ts",
+	compatibility: { date: "2025-04-20", flags: ["nodejs_compat"] },
 });
 
-console.log({
-	url: website.url,
-});
-
-await app.finalize();
+export default Alchemy.Stack(
+	"readit",
+	{ providers: Cloudflare.providers(), state: Alchemy.localState() },
+	Effect.gen(function* () {
+		const website = yield* Website;
+		return { url: website.url };
+	}),
+);
