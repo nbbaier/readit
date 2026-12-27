@@ -28,3 +28,6 @@ dist-ssr
 .dev.vars*
 
 .alchemy
+
+# Impeccable plugin cache
+.impeccable
