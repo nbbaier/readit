@@ -32,12 +32,12 @@ Order matters; a new route must slot in before the catch-all.
 ## Gotchas
 - Readability is not a sanitizer. The worker's HTML page escapes text with
   `hono/html` and blocks scripts with a CSP; the React view runs DOMPurify.
-- `worker/env.ts` derives `Env` from the `website` export in `alchemy.run.ts`.
-  Keep that import `import type`: a value import would run the Alchemy deploy
-  script.
-- Deploy targets disagree: `bun run deploy` uses `wrangler deploy` with
-  `wrangler.jsonc`, while `alchemy.run.ts` defines a separate Alchemy
-  deployment. Both set `nodejs_compat`. Deploy only when asked.
+- `worker/env.ts` derives `Env` from the `Website` export in `alchemy.run.ts`
+  (Alchemy v2). Keep that import `import type`: a value import would pull
+  Alchemy into the worker bundle.
+- Two deploy paths target the same `readit` Worker: `bun run deploy` uses
+  `wrangler deploy` with `wrangler.jsonc`, while `alchemy deploy` uses
+  `alchemy.run.ts`. Keep their settings in step. Deploy only when asked.
 
 ## Code style
 Biome: tabs, double quotes. Strict TypeScript. Narrow caught errors with
