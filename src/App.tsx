@@ -1,3 +1,4 @@
+import DOMPurify from "dompurify";
 import { type FormEvent, useState } from "react";
 import "./App.css";
 
@@ -87,9 +88,14 @@ function App() {
 				</header>
 				<div
 					className="article-content"
-					// Note: Content is sanitized by Mozilla Readability on the server
-					// which removes script tags and other dangerous elements
-					dangerouslySetInnerHTML={{ __html: article.content }}
+					// Readability is not a sanitizer. Iframes stay allowed because it
+					// keeps video embeds.
+					dangerouslySetInnerHTML={{
+						__html: DOMPurify.sanitize(article.content, {
+							ADD_TAGS: ["iframe"],
+							ADD_ATTR: ["allowfullscreen"],
+						}),
+					}}
 				/>
 			</div>
 		);

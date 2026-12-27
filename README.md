@@ -78,14 +78,14 @@ bun run preview
 ### Code Quality
 
 ```bash
-# Run ESLint
+# Check linting and formatting with Biome
 bun run lint
 
-# Run Biome formatter/linter
-bunx biome check .
+# Auto-fix issues
+bunx biome check --write .
 
-# Auto-fix formatting issues
-bunx biome check . --apply
+# Run tests
+bun test
 ```
 
 ### Deployment
@@ -131,7 +131,7 @@ Worker configuration in `wrangler.jsonc`:
 - **Frontend**: React 19, Vite, TypeScript
 - **Backend**: Cloudflare Workers, Hono
 - **Parser**: @mozilla/readability, linkedom
-- **Code Quality**: Biome, ESLint, TypeScript
+- **Code Quality**: Biome, TypeScript
 - **Deployment**: Cloudflare Pages, Alchemy
 
 ## License

@@ -8,9 +8,9 @@ API. Both ship as one Cloudflare Worker with static assets.
 ## Commands
 - Dev: `bun run dev` (Vite with `@cloudflare/vite-plugin`, runs the worker too).
 - Build: `bun run build` (`tsc -b`, then `vite build`).
-- Lint and format: `bunx biome check .`; fix with `bunx biome check --write .`.
-  `bun run lint` calls ESLint, which has no config here and does not work.
-- No tests yet.
+- Lint and format: `bun run lint` (`biome check .`); fix with
+  `bunx biome check --write .`.
+- Test: `bun test` (`test/`, with `fetch` mocked).
 
 ## Two build contexts
 - Frontend `src/` is typechecked by `tsconfig.app.json` (DOM types).
@@ -30,6 +30,8 @@ Order matters; a new route must slot in before the catch-all.
    `/api/*` paths.
 
 ## Gotchas
+- Readability is not a sanitizer. The worker's HTML page escapes text with
+  `hono/html` and blocks scripts with a CSP; the React view runs DOMPurify.
 - `worker/env.ts` derives `Env` from the `website` export in `alchemy.run.ts`.
   Keep that import `import type`: a value import would run the Alchemy deploy
   script.
@@ -42,4 +44,4 @@ Biome: tabs, double quotes. Strict TypeScript. Narrow caught errors with
 `e instanceof Error`. Worker responses go through `c.json()` / `c.html()`.
 
 ## Done means
-`bun run build` and `bunx biome check .` pass.
+`bun run build`, `bun run lint` and `bun test` pass.

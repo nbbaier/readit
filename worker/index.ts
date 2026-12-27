@@ -1,5 +1,6 @@
 import { Readability } from "@mozilla/readability";
 import { Hono } from "hono";
+import { html, raw } from "hono/html";
 import { parseHTML } from "linkedom";
 import type { CloudflareEnv } from "./env";
 
@@ -9,6 +10,54 @@ type Bindings = CloudflareEnv & {
 };
 
 const app = new Hono<{ Bindings: Bindings }>();
+
+// Readability's running time grows roughly with the cube of nesting depth, so
+// a small hostile page can burn seconds of CPU. Real articles stay far below
+// these limits.
+const MAX_HTML_LENGTH = 5_000_000;
+const MAX_DEPTH = 256;
+const MAX_ELEMENTS = 50_000;
+
+// Readability does not strip event handlers or javascript: URLs, so the
+// article page relies on this policy to block every script.
+const ARTICLE_CSP = [
+	"default-src 'none'",
+	"img-src * data:",
+	"media-src *",
+	"frame-src https:",
+	"style-src 'unsafe-inline'",
+	"base-uri 'none'",
+	"form-action 'none'",
+].join("; ");
+
+// The worker's types have no DOM, so describe the part of it we walk.
+interface TreeNode {
+	firstElementChild: TreeNode | null;
+	nextElementSibling: TreeNode | null;
+	parentElement: TreeNode | null;
+}
+
+function assertParseable(root: TreeNode | null) {
+	let node = root;
+	let depth = 1;
+	let count = 0;
+	while (node) {
+		count++;
+		if (depth > MAX_DEPTH || count > MAX_ELEMENTS) {
+			throw new Error("Page is too complex to parse");
+		}
+		if (node.firstElementChild) {
+			node = node.firstElementChild;
+			depth++;
+			continue;
+		}
+		while (node && !node.nextElementSibling) {
+			node = node.parentElement;
+			depth--;
+		}
+		node = node?.nextElementSibling ?? null;
+	}
+}
 
 async function parseUrl(url: string) {
 	let targetUrl = url;
@@ -30,17 +79,22 @@ async function parseUrl(url: string) {
 	const controller = new AbortController();
 	const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
 
-	let response: Response;
+	let source: string;
 	try {
-		response = await fetch(targetUrl, {
+		const response = await fetch(targetUrl, {
 			headers: {
 				"User-Agent":
 					"Mozilla/5.0 (compatible; ReadIt/1.0; +https://github.com/nico-baier/readit)",
 			},
 			signal: controller.signal,
 		});
+		if (!response.ok) {
+			throw new Error(
+				`Failed to fetch URL: ${response.status} ${response.statusText}`,
+			);
+		}
+		source = await response.text();
 	} catch (fetchError: unknown) {
-		clearTimeout(timeoutId);
 		if (fetchError instanceof Error && fetchError.name === "AbortError") {
 			throw new Error("Request timeout: The website took too long to respond");
 		}
@@ -49,20 +103,15 @@ async function parseUrl(url: string) {
 		clearTimeout(timeoutId);
 	}
 
-	if (!response.ok) {
-		throw new Error(
-			`Failed to fetch URL: ${response.status} ${response.statusText}`,
-		);
+	if (source.length > MAX_HTML_LENGTH) {
+		throw new Error("Page is too large to parse");
 	}
 
-	const html = await response.text();
-	const { document } = parseHTML(html);
+	const { document } = parseHTML(source);
+	assertParseable(document.documentElement);
 
-	// Readability performs content sanitization, removing:
-	// - Script tags and inline event handlers
-	// - Iframes and embeds
-	// - Forms and inputs
-	// - Other potentially dangerous elements
+	// Readability extracts the article but is not a sanitizer. Callers must
+	// treat title, byline and content as untrusted.
 	const reader = new Readability(document);
 	const article = reader.parse();
 
@@ -109,7 +158,7 @@ app.get("/*", async (c) => {
 				return c.text("Failed to parse content from URL", 422);
 			}
 
-			const html = `
+			const page = html`
              <!DOCTYPE html>
              <html lang="en">
              <head>
@@ -154,17 +203,18 @@ app.get("/*", async (c) => {
              <body>
                 <header>
                     <h1>${article.title}</h1>
-                    ${article.byline ? `<div class="byline">By ${article.byline}</div>` : ""}
+                    ${article.byline ? html`<div class="byline">By ${article.byline}</div>` : ""}
                 </header>
                 <main class="content">
-                    ${article.content}
+                    ${raw(article.content ?? "")}
                 </main>
              </body>
              </html>
              `;
 			// Add caching headers - cache for 1 hour
 			c.header("Cache-Control", "public, max-age=3600, s-maxage=3600");
-			return c.html(html);
+			c.header("Content-Security-Policy", ARTICLE_CSP);
+			return c.html(page);
 		} catch (e) {
 			if (e instanceof Error) {
 				return c.text(`Error fetching ${path}: ${e.message}`, 500);
