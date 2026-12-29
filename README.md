@@ -46,6 +46,7 @@ GET /api/read?url=https://example.com/article
 ```
 
 Returns a JSON object with:
+
 - `title`: Article title
 - `byline`: Author information (if available)
 - `content`: HTML content
@@ -78,11 +79,11 @@ bun run preview
 ### Code Quality
 
 ```bash
-# Check linting and formatting with Biome
+# Check linting and formatting with Ultracite
 bun run lint
 
 # Auto-fix issues
-bunx biome check --write .
+bun run fix
 
 # Run tests
 bun test
@@ -116,6 +117,7 @@ readit/
 ### TypeScript
 
 The project uses TypeScript project references:
+
 - `tsconfig.app.json`: Frontend configuration
 - `tsconfig.worker.json`: Worker configuration
 - `tsconfig.json`: Root configuration
@@ -123,6 +125,7 @@ The project uses TypeScript project references:
 ### Cloudflare Worker
 
 Worker configuration in `wrangler.jsonc`:
+
 - Node.js compatibility enabled (for linkedom)
 - Assets binding for serving frontend
 
@@ -131,7 +134,7 @@ Worker configuration in `wrangler.jsonc`:
 - **Frontend**: React 19, Vite, TypeScript
 - **Backend**: Cloudflare Workers, Hono
 - **Parser**: @mozilla/readability, linkedom
-- **Code Quality**: Biome, TypeScript
+- **Code Quality**: Ultracite (Oxlint + Oxfmt), TypeScript
 - **Deployment**: Cloudflare Pages, Alchemy
 
 ## License

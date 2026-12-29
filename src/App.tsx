@@ -1,127 +1,136 @@
 import DOMPurify from "dompurify";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
+import type { FormEvent } from "react";
+
 import "./App.css";
 
 interface Article {
-	title: string;
-	byline: string;
-	content: string;
-	textContent: string;
-	excerpt: string;
+  title: string;
+  byline: string;
+  content: string;
+  textContent: string;
+  excerpt: string;
 }
 
-function App() {
-	const [url, setUrl] = useState("");
-	const [article, setArticle] = useState<Article | null>(null);
-	const [loading, setLoading] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+const statusErrorMessage = (status: number) => {
+  if (status === 400) {
+    return "Invalid URL provided";
+  }
+  if (status === 422) {
+    return "Unable to parse article content from this URL";
+  }
+  if (status === 500) {
+    return "Server error while fetching the article";
+  }
+  return `Failed to fetch article (Error ${status})`;
+};
 
-	const handleSubmit = async (e: FormEvent) => {
-		e.preventDefault();
-		if (!url) return;
+const readErrorMessage = async (res: Response) => {
+  try {
+    const errData = await res.json();
+    return errData.error || "Failed to fetch article";
+  } catch {
+    return statusErrorMessage(res.status);
+  }
+};
 
-		setLoading(true);
-		setError(null);
-		setArticle(null);
+const App = () => {
+  const [url, setUrl] = useState("");
+  const [article, setArticle] = useState<Article | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-		// Clean up the URL input
-		let targetUrl = url.trim();
-		if (!targetUrl.startsWith("http")) {
-			targetUrl = `https://${targetUrl}`;
-		}
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!url) {
+      return;
+    }
 
-		try {
-			const res = await fetch(`/api/read?url=${encodeURIComponent(targetUrl)}`);
+    setLoading(true);
+    setError(null);
+    setArticle(null);
 
-			if (!res.ok) {
-				// Try to get error message from JSON response
-				let errorMessage = "Failed to fetch article";
-				try {
-					const errData = await res.json();
-					errorMessage = errData.error || errorMessage;
-				} catch {
-					// Response wasn't JSON, use status-based message
-					if (res.status === 400) {
-						errorMessage = "Invalid URL provided";
-					} else if (res.status === 422) {
-						errorMessage = "Unable to parse article content from this URL";
-					} else if (res.status === 500) {
-						errorMessage = "Server error while fetching the article";
-					} else {
-						errorMessage = `Failed to fetch article (Error ${res.status})`;
-					}
-				}
-				throw new Error(errorMessage);
-			}
+    let targetUrl = url.trim();
+    if (!targetUrl.startsWith("http")) {
+      targetUrl = `https://${targetUrl}`;
+    }
 
-			const data = await res.json();
-			setArticle(data);
-		} catch (e: unknown) {
-			if (e instanceof Error) {
-				// Provide user-friendly messages for common errors
-				if (e.name === "TypeError" && e.message.includes("fetch")) {
-					setError("Network error: Unable to connect to the server");
-				} else {
-					setError(e.message);
-				}
-			} else {
-				setError("An unexpected error occurred");
-			}
-		} finally {
-			setLoading(false);
-		}
-	};
+    try {
+      const res = await fetch(`/api/read?url=${encodeURIComponent(targetUrl)}`);
 
-	if (article) {
-		return (
-			<div className="reader-view">
-				<button
-					type="button"
-					className="back-button"
-					onClick={() => setArticle(null)}
-				>
-					← Read another
-				</button>
-				<header>
-					<h1>{article.title}</h1>
-					{article.byline && <div className="byline">By {article.byline}</div>}
-				</header>
-				<div
-					className="article-content"
-					// Readability is not a sanitizer. Iframes stay allowed because it
-					// keeps video embeds.
-					dangerouslySetInnerHTML={{
-						__html: DOMPurify.sanitize(article.content, {
-							ADD_TAGS: ["iframe"],
-							ADD_ATTR: ["allowfullscreen"],
-						}),
-					}}
-				/>
-			</div>
-		);
-	}
+      if (!res.ok) {
+        setError(await readErrorMessage(res));
+        setLoading(false);
+        return;
+      }
 
-	return (
-		<div className="container">
-			<h1>ReadIt</h1>
-			<p>Enter a URL to view it in distraction-free reader mode.</p>
+      const data = await res.json();
+      setArticle(data);
+      setLoading(false);
+    } catch (error_: unknown) {
+      if (error_ instanceof Error) {
+        if (error_.name === "TypeError" && error_.message.includes("fetch")) {
+          setError("Network error: Unable to connect to the server");
+        } else {
+          setError(error_.message);
+        }
+      } else {
+        setError("An unexpected error occurred");
+      }
+      setLoading(false);
+    }
+  };
 
-			<form onSubmit={handleSubmit}>
-				<input
-					type="text"
-					placeholder="example.com/article"
-					value={url}
-					onChange={(e) => setUrl(e.target.value)}
-					required
-				/>
-				<button type="submit" disabled={loading}>
-					{loading ? "Loading..." : "Read"}
-				</button>
-			</form>
+  if (article) {
+    return (
+      <div className="reader-view">
+        <button
+          type="button"
+          className="back-button"
+          onClick={() => setArticle(null)}
+        >
+          ← Read another
+        </button>
+        <header>
+          <h1>{article.title}</h1>
+          {article.byline && <div className="byline">By {article.byline}</div>}
+        </header>
+        <div
+          className="article-content"
+          // Readability is not a sanitizer. Iframes stay allowed because it
+          // keeps video embeds.
+          dangerouslySetInnerHTML={{
+            __html: DOMPurify.sanitize(article.content, {
+              ADD_TAGS: ["iframe"],
+              ADD_ATTR: ["allowfullscreen"],
+            }),
+          }}
+        />
+      </div>
+    );
+  }
 
-			{error && <div className="error">{error}</div>}
-		</div>
-	);
-}
+  return (
+    <div className="container">
+      <h1>ReadIt</h1>
+      <p>Enter a URL to view it in distraction-free reader mode.</p>
+
+      <form onSubmit={handleSubmit}>
+        <input
+          type="text"
+          placeholder="example.com/article"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          required
+        />
+        <button type="submit" disabled={loading}>
+          {loading ? "Loading..." : "Read"}
+        </button>
+      </form>
+
+      {error && <div className="error">{error}</div>}
+    </div>
+  );
+};
 
 export default App;
