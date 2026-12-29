@@ -17,9 +17,11 @@ const app = new Hono<{ Bindings: Bindings }>();
 const MAX_HTML_LENGTH = 5_000_000;
 const MAX_DEPTH = 256;
 const MAX_ELEMENTS = 50_000;
+const USER_AGENT =
+  "Mozilla/5.0 (compatible; ReadIt/1.0; +https://github.com/nbbaier/readit)";
 
 // Readability does not strip event handlers or javascript: URLs, so the
-// article page relies on this policy to block every script.
+// article page sanitizes the extracted HTML and still sends this policy.
 const ARTICLE_CSP = [
   "default-src 'none'",
   "img-src * data:",
@@ -30,12 +32,168 @@ const ARTICLE_CSP = [
   "form-action 'none'",
 ].join("; ");
 
+const ALLOWED_TAGS = new Set([
+  "a",
+  "abbr",
+  "article",
+  "aside",
+  "b",
+  "blockquote",
+  "br",
+  "caption",
+  "cite",
+  "code",
+  "col",
+  "colgroup",
+  "dd",
+  "div",
+  "dl",
+  "dt",
+  "em",
+  "figcaption",
+  "figure",
+  "footer",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "header",
+  "hr",
+  "i",
+  "iframe",
+  "img",
+  "kbd",
+  "li",
+  "main",
+  "mark",
+  "ol",
+  "p",
+  "pre",
+  "q",
+  "s",
+  "samp",
+  "section",
+  "small",
+  "span",
+  "strong",
+  "sub",
+  "sup",
+  "table",
+  "tbody",
+  "td",
+  "tfoot",
+  "th",
+  "thead",
+  "tr",
+  "u",
+  "ul",
+  "var",
+]);
+
+const ALLOWED_ATTRS = new Set([
+  "allowfullscreen",
+  "alt",
+  "class",
+  "colspan",
+  "height",
+  "href",
+  "id",
+  "name",
+  "rowspan",
+  "src",
+  "title",
+  "width",
+]);
+
+const FORBIDDEN_TAGS = new Set([
+  "base",
+  "embed",
+  "form",
+  "link",
+  "meta",
+  "object",
+  "script",
+  "style",
+]);
+
 // The worker's types have no DOM, so describe the part of it we walk.
 interface TreeNode {
   firstElementChild: TreeNode | null;
   nextElementSibling: TreeNode | null;
   parentElement: TreeNode | null;
 }
+
+interface SanitizeElement {
+  childNodes: Iterable<unknown>;
+  getAttribute: (name: string) => string | null;
+  getAttributeNames: () => string[];
+  remove: () => void;
+  removeAttribute: (name: string) => void;
+  replaceWith: (...nodes: unknown[]) => void;
+  tagName: string;
+}
+
+const isSafeUrl = (value: string, kind: "href" | "src") => {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("#")) {
+    return true;
+  }
+  try {
+    const parsed = new URL(trimmed, "https://example.invalid");
+    if (kind === "href") {
+      return (
+        parsed.protocol === "http:" ||
+        parsed.protocol === "https:" ||
+        parsed.protocol === "mailto:"
+      );
+    }
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const sanitizeArticleHtml = (dirty: string) => {
+  const { document } = parseHTML("<!doctype html><html><body></body></html>");
+  document.body.innerHTML = dirty;
+
+  for (const node of document.body.querySelectorAll("*")) {
+    const element = node as SanitizeElement;
+    const tag = element.tagName.toLowerCase();
+    if (FORBIDDEN_TAGS.has(tag)) {
+      element.remove();
+      continue;
+    }
+    if (!ALLOWED_TAGS.has(tag)) {
+      element.replaceWith(...element.childNodes);
+      continue;
+    }
+    for (const name of element.getAttributeNames()) {
+      const attr = name.toLowerCase();
+      if (attr.startsWith("on") || !ALLOWED_ATTRS.has(attr)) {
+        element.removeAttribute(name);
+        continue;
+      }
+      const value = element.getAttribute(name) ?? "";
+      if (attr === "href" && !isSafeUrl(value, "href")) {
+        element.removeAttribute(name);
+      }
+      if (attr === "src" && !isSafeUrl(value, "src")) {
+        element.removeAttribute(name);
+      }
+    }
+    if (tag === "iframe") {
+      const src = element.getAttribute("src") ?? "";
+      if (!src.startsWith("https://")) {
+        element.remove();
+      }
+    }
+  }
+
+  return document.body.innerHTML;
+};
 
 const assertParseable = (root: TreeNode | null) => {
   let node = root;
@@ -59,6 +217,52 @@ const assertParseable = (root: TreeNode | null) => {
   }
 };
 
+const readBoundedText = async (response: Response) => {
+  const contentLength = response.headers.get("content-length");
+  if (contentLength) {
+    const declared = Number(contentLength);
+    if (Number.isFinite(declared) && declared > MAX_HTML_LENGTH) {
+      throw new Error("Page is too large to parse");
+    }
+  }
+
+  if (!response.body) {
+    const text = await response.text();
+    if (text.length > MAX_HTML_LENGTH) {
+      throw new Error("Page is too large to parse");
+    }
+    return text;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+
+  const readNext = async (
+    received: number,
+    source: string
+  ): Promise<string> => {
+    const { done, value } = await reader.read();
+    if (done) {
+      const text = source + decoder.decode();
+      if (text.length > MAX_HTML_LENGTH) {
+        throw new Error("Page is too large to parse");
+      }
+      return text;
+    }
+    const nextReceived = received + value.byteLength;
+    if (nextReceived > MAX_HTML_LENGTH) {
+      await reader.cancel();
+      throw new Error("Page is too large to parse");
+    }
+    return readNext(
+      nextReceived,
+      source + decoder.decode(value, { stream: true })
+    );
+  };
+
+  return readNext(0, "");
+};
+
 const parseUrl = async (url: string) => {
   let targetUrl = url;
   if (!targetUrl.startsWith("http://") && !targetUrl.startsWith("https://")) {
@@ -79,8 +283,7 @@ const parseUrl = async (url: string) => {
   try {
     const response = await fetch(targetUrl, {
       headers: {
-        "User-Agent":
-          "Mozilla/5.0 (compatible; ReadIt/1.0; +https://github.com/nico-baier/readit)",
+        "User-Agent": USER_AGENT,
       },
       signal: controller.signal,
     });
@@ -89,7 +292,7 @@ const parseUrl = async (url: string) => {
         `Failed to fetch URL: ${response.status} ${response.statusText}`
       );
     }
-    source = await response.text();
+    source = await readBoundedText(response);
   } catch (fetchError: unknown) {
     if (fetchError instanceof Error && fetchError.name === "AbortError") {
       throw new Error("Request timeout: The website took too long to respond", {
@@ -101,10 +304,6 @@ const parseUrl = async (url: string) => {
     clearTimeout(timeoutId);
   }
 
-  if (source.length > MAX_HTML_LENGTH) {
-    throw new Error("Page is too large to parse");
-  }
-
   const { document } = parseHTML(source);
   assertParseable(document.documentElement);
 
@@ -112,8 +311,14 @@ const parseUrl = async (url: string) => {
   // treat title, byline and content as untrusted.
   const reader = new Readability(document);
   const article = reader.parse();
+  if (!article) {
+    return null;
+  }
 
-  return article;
+  return {
+    ...article,
+    content: sanitizeArticleHtml(article.content ?? ""),
+  };
 };
 
 app.get("/api/read", async (c) => {

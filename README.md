@@ -17,7 +17,7 @@ ReadIt consists of:
 - **Frontend**: React 19 + Vite application with a simple URL input interface
 - **Backend**: Cloudflare Workers using the Hono framework
 - **Parser**: Mozilla Readability for content extraction
-- **Deployment**: Single Cloudflare Pages application
+- **Deployment**: Single Cloudflare Worker with static assets
 
 ## Usage
 
@@ -32,7 +32,7 @@ ReadIt consists of:
 You can also access articles directly by visiting:
 
 ```
-https://your-app.pages.dev/example.com/article
+https://your-worker.workers.dev/example.com/article
 ```
 
 This will immediately render the parsed article without using the web interface.
@@ -92,7 +92,7 @@ bun test
 ### Deployment
 
 ```bash
-# Deploy to Cloudflare Pages
+# Deploy to Cloudflare Workers
 bun run deploy
 ```
 
@@ -135,7 +135,7 @@ Worker configuration in `wrangler.jsonc`:
 - **Backend**: Cloudflare Workers, Hono
 - **Parser**: @mozilla/readability, linkedom
 - **Code Quality**: Ultracite (Oxlint + Oxfmt), TypeScript
-- **Deployment**: Cloudflare Pages, Alchemy
+- **Deployment**: Cloudflare Workers, Alchemy
 
 ## License
 

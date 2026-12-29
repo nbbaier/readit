@@ -63,3 +63,50 @@ test("rejects oversized pages", async () => {
   const res = await app.request("/api/read?url=example.com/a");
   expect(await res.json()).toEqual({ error: "Page is too large to parse" });
 });
+
+test("rejects oversized pages from content-length before reading", async () => {
+  fetchMock.mockImplementation((() =>
+    Promise.resolve(
+      new Response("short", {
+        headers: { "content-length": "5000001" },
+      })
+    )) as unknown as typeof fetch);
+  const res = await app.request("/api/read?url=example.com/a");
+  expect(await res.json()).toEqual({ error: "Page is too large to parse" });
+});
+
+test("sanitizes article HTML in the API and on the article page", async () => {
+  const scriptUrl = `${"java"}script:alert(3)`;
+  mockPage(
+    `<article>${paragraph.repeat(12)}<script>alert(1)</script><img src="https://example.com/x.png" onerror="alert(2)"><a href="${scriptUrl}">link</a></article>`,
+    "<title>Safe article</title>"
+  );
+
+  const api = await app.request("/api/read?url=example.com/a");
+  const article = (await api.json()) as { content: string };
+  expect(article.content).toContain("Some long paragraph");
+  expect(article.content).not.toContain("<script");
+  expect(article.content).not.toContain("onerror");
+  expect(article.content).not.toContain(scriptUrl);
+
+  const page = await app.request("/example.com/a");
+  const html = await page.text();
+  expect(html).toContain("Some long paragraph");
+  expect(html).not.toContain("<script");
+  expect(html).not.toContain("onerror");
+  expect(html).not.toContain(scriptUrl);
+});
+
+test("fetches with the nbbaier repository URL", async () => {
+  mockPage(`<article>${paragraph.repeat(12)}</article>`, "<title>Tea</title>");
+  await app.request("/api/read?url=example.com/a");
+  const [, init] = fetchMock.mock.calls[0] ?? [];
+  expect(init).toEqual(
+    expect.objectContaining({
+      headers: expect.objectContaining({
+        "User-Agent":
+          "Mozilla/5.0 (compatible; ReadIt/1.0; +https://github.com/nbbaier/readit)",
+      }),
+    })
+  );
+});
